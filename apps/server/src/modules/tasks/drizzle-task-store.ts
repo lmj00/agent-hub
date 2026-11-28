@@ -1,24 +1,50 @@
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { openDatabase } from "../../db/connection.js";
-import { tasks, taskReleases } from "../../db/schema.js";
+import { tasks, taskReleases, planningCycles, runs, serviceInspections } from "../../db/schema.js";
 import type { TaskStore } from "./create-task.js";
 
+const priorRelease = alias(taskReleases, "prior_release");
+const nextRelease = alias(taskReleases, "next_release");
+
 export function createDrizzleTaskStore(db: ReturnType<typeof openDatabase>["db"]): TaskStore {
-  function withLinks(rows: (typeof tasks.$inferSelect)[]) {
-    if (!rows.length) return [];
-    const ids = rows.map((row) => row.id);
-    const links = db
-      .select()
-      .from(taskReleases)
-      .where(or(inArray(taskReleases.sourceTaskId, ids), inArray(taskReleases.newTaskId, ids)))
+  function readTasks(condition: SQL) {
+    const rows = db
+      .select({
+        task: tasks,
+        previousTaskId: priorRelease.sourceTaskId,
+        nextTaskId: nextRelease.newTaskId,
+        summary: sql<
+          string | null
+        >`case when ${runs.id} is not null then substr(coalesce(${runs.result}, ''), 1, 240) end`,
+        waitingForInput: sql<
+          number | null
+        >`(${planningCycles.reason} = 'wait' and not exists (select 1 from ${serviceInspections} where ${serviceInspections.runId} = ${runs.id}))`,
+      })
+      .from(tasks)
+      .leftJoin(priorRelease, eq(priorRelease.newTaskId, tasks.id))
+      .leftJoin(nextRelease, eq(nextRelease.sourceTaskId, tasks.id))
+      .leftJoin(
+        planningCycles,
+        and(
+          eq(planningCycles.taskId, tasks.id),
+          eq(planningCycles.status, "applied"),
+          eq(tasks.kind, "planning"),
+          eq(tasks.status, "succeeded"),
+        ),
+      )
+      .leftJoin(runs, eq(runs.id, planningCycles.resultRunId))
+      .where(condition)
+      .orderBy(desc(tasks.createdAt), asc(tasks.id))
       .all();
-    const previous = new Map(links.map((link) => [link.newTaskId, link.sourceTaskId]));
-    const next = new Map(links.map((link) => [link.sourceTaskId, link.newTaskId]));
-    return rows.map((row) => ({
-      ...row,
-      planningTaskId: row.plannedWork?.planningTaskId ?? null,
-      previousTaskId: previous.get(row.id) ?? null,
-      nextTaskId: next.get(row.id) ?? null,
+    return rows.map(({ task, previousTaskId, nextTaskId, summary, waitingForInput }) => ({
+      ...task,
+      planningTaskId: task.plannedWork?.planningTaskId ?? null,
+      previousTaskId,
+      nextTaskId,
+      ...(summary !== null && {
+        planningDecision: { summary, waitingForInput: Boolean(waitingForInput) },
+      }),
     }));
   }
   return {
@@ -31,34 +57,22 @@ export function createDrizzleTaskStore(db: ReturnType<typeof openDatabase>["db"]
             .onConflictDoNothing({
               target: [tasks.projectId, tasks.requestKey],
             })
-            .returning()
+            .returning({ id: tasks.id })
             .get();
-          if (inserted) return { task: withLinks([inserted])[0]!, created: true };
-
-          const existing = tx
-            .select()
-            .from(tasks)
-            .where(and(eq(tasks.projectId, task.projectId), eq(tasks.requestKey, task.requestKey)))
-            .get();
-          if (!existing) throw new Error("Task registration returned no record");
-          return { task: withLinks([existing])[0]!, created: false };
+          const [stored] = readTasks(
+            and(eq(tasks.projectId, task.projectId), eq(tasks.requestKey, task.requestKey))!,
+          );
+          if (!stored) throw new Error("Task registration returned no record");
+          return { task: stored, created: !!inserted };
         },
         { behavior: "immediate" },
       );
     },
     listByProject(projectId) {
-      return withLinks(
-        db
-          .select()
-          .from(tasks)
-          .where(eq(tasks.projectId, projectId))
-          .orderBy(desc(tasks.createdAt), asc(tasks.id))
-          .all(),
-      );
+      return readTasks(eq(tasks.projectId, projectId));
     },
     findById(id) {
-      const row = db.select().from(tasks).where(eq(tasks.id, id)).get();
-      return row ? withLinks([row])[0] : undefined;
+      return readTasks(eq(tasks.id, id))[0];
     },
   };
 }

@@ -35,6 +35,53 @@ afterEach(async () => {
   }
 });
 
+test("reloads changed task data and validates unchanged owner reads without a response body", async () => {
+  const first = await app.inject(taskUrl());
+  expect(first.statusCode).toBe(200);
+  const tag = first.headers.etag;
+  expect(typeof tag).toBe("string");
+  const unchanged = await app.inject({
+    url: taskUrl(),
+    headers: { "if-none-match": '"other", W/' + tag },
+  });
+  expect(unchanged.statusCode).toBe(304);
+  expect(unchanged.body).toBe("");
+  expect(unchanged.headers["cache-control"]).toBe("no-store");
+  expect(unchanged.headers.etag).toBe(tag);
+  await app.inject({ method: "POST", url: taskUrl(), payload: input });
+  const changed = await app.inject({ url: taskUrl(), headers: { "if-none-match": String(tag) } });
+  expect(changed.statusCode).toBe(200);
+  expect(changed.headers.etag).not.toBe(tag);
+  expect(changed.json().tasks).toHaveLength(1);
+  const missing = await app.inject({
+    url: `/projects/${randomUUID()}/tasks`,
+    headers: { "if-none-match": "*" },
+  });
+  expect(missing.statusCode).toBe(404);
+});
+
+test("reads a project archive larger than SQLite's query parameter limit", async () => {
+  const seed = openDatabase(databasePath);
+  try {
+    seed.client
+      .prepare(`
+      with recursive seq(n) as (values(1) union all select n + 1 from seq where n < 17000)
+      insert into tasks(id, project_id, instruction, request_key, status, created_at)
+      select printf('00000000-0000-4000-8000-%012x', n), ?, 'Archive task', 'key-' || n, 'succeeded', n
+      from seq
+    `)
+      .run(projectId);
+  } finally {
+    seed.close();
+  }
+  const response = await app.inject({ method: "GET", url: taskUrl() });
+  expect(response.statusCode).toBe(200);
+  const { tasks: archived } = response.json();
+  expect(archived).toHaveLength(17000);
+  expect(archived[0].requestKey).toBe("key-17000");
+  expect(archived.at(-1).requestKey).toBe("key-1");
+});
+
 test("registers a queued task and preserves detail, list and request key after reopening", async () => {
   const empty = await app.inject({ method: "GET", url: taskUrl() });
   expect(empty.json()).toEqual({ tasks: [] });

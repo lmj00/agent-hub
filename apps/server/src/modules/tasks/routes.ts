@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import {
   createTask,
@@ -29,6 +30,7 @@ function toResponse(task: Task) {
     previousTaskId: task.previousTaskId ?? null,
     nextTaskId: task.nextTaskId ?? null,
     budgetWait: task.budgetWait ?? null,
+    ...(task.planningDecision && { planningDecision: task.planningDecision }),
     instruction: task.instruction,
     requestKey: task.requestKey,
     status: task.status,
@@ -100,6 +102,20 @@ export const taskRoutes: FastifyPluginAsync<TaskOptions> = async (
       schema: {
         params: taskProjectParamsSchema,
         response: { 200: taskListResponseSchema, ...taskErrorResponses },
+      },
+      onSend: async (request, reply, payload) => {
+        if (reply.statusCode !== 200 || typeof payload !== "string") return payload;
+        const tag = '"' + createHash("sha256").update(payload).digest("base64url") + '"';
+        reply.header("ETag", tag);
+        const condition = request.headers["if-none-match"];
+        if (
+          condition === "*" ||
+          condition?.match(/(?:W\/)?"[^"]*"/g)?.some((item) => item.replace(/^W\//, "") === tag)
+        ) {
+          reply.code(304);
+          return null;
+        }
+        return payload;
       },
     },
     async (request) => {

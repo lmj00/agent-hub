@@ -61,6 +61,12 @@ export const taskSchema = object({
   previousTaskId: nullable(id),
   nextTaskId: nullable(id),
   budgetWait: nullable(budgetWaitSchema),
+  planningDecision: Type.Optional(
+    object({
+      summary: text,
+      waitingForInput: Type.Boolean(),
+    }),
+  ),
   instruction: text,
   requestKey: text,
   status,

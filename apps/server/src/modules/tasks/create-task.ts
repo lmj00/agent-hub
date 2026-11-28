@@ -1,7 +1,12 @@
 import type { RetryState } from "../execution/retry-policy.js";
 import { randomUUID } from "node:crypto";
 import type { TaskStatus } from "./task-state.js";
-import type { TaskKind, BudgetWait, TaskGoalReview } from "@agent-hub/contracts";
+import type {
+  TaskKind,
+  BudgetWait,
+  TaskGoalReview,
+  Task as TaskResponse,
+} from "@agent-hub/contracts";
 
 export type CreateTaskInput = {
   instruction: string;
@@ -15,6 +20,7 @@ export type Task = CreateTaskInput & {
   goalId?: string | null;
   goalVersion?: number | null;
   goalReview?: TaskGoalReview | null;
+  planningDecision?: NonNullable<TaskResponse["planningDecision"]>;
   planningTaskId?: string | null;
   previousTaskId?: string | null;
   nextTaskId?: string | null;

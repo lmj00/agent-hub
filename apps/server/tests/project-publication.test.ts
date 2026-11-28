@@ -147,6 +147,12 @@ test("visitors cannot read owner data or mutate publication, even with an anonym
     "/execution",
   ])
     expect((await app.inject(url)).statusCode).toBe(401);
+  const conditional = await app.inject({
+    url: `/projects/${privateId}/tasks`,
+    headers: { ...anonymousHeaders, "if-none-match": "*" },
+  });
+  expect(conditional.statusCode).toBe(401);
+  expect(conditional.headers.etag).toBeUndefined();
   expect(
     (
       await app.inject({

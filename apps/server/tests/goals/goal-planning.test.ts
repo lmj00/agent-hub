@@ -1,3 +1,4 @@
+import { createDrizzleTaskStore } from "../../src/modules/tasks/drizzle-task-store.js";
 import { readGoalAgents } from "../../src/modules/goals/agent-roles.js";
 import { readProjectAgents } from "../../src/modules/projects/project-agents.js";
 import { runExecutions } from "../../src/db/schema.js";
@@ -182,6 +183,12 @@ test("a coordinator requests only selected evidence, survives reopening, and con
     (await execute(plan.taskId, { outcome: "wait", tasks: [], inspectionKeys: [target.key] }))
       .status,
   ).toBe("succeeded");
+  expect(createDrizzleTaskStore(database.db).findById(plan.taskId)?.planningDecision).toMatchObject(
+    {
+      waitingForInput: false,
+      summary: expect.any(String),
+    },
+  );
   const run = runRow(plan.taskId);
   expect(workRows()).toEqual([]);
   database.close();
@@ -633,6 +640,14 @@ test("a model completion claim cannot close a finite goal without independent ve
 test("a wait decision does not call AI again when only the check time changes, including after restart", async () => {
   const plan = reserve();
   expect((await execute(plan.taskId, { outcome: "wait", tasks: [] })).status).toBe("succeeded");
+  expect(
+    createDrizzleTaskStore(database.db)
+      .listByProject(projectId)
+      .find((task) => task.id === plan.taskId)?.planningDecision,
+  ).toMatchObject({
+    waitingForInput: true,
+    summary: expect.stringMatching(/\S/),
+  });
   const due = new Date(goalStore.findById(goalId).nextCheckAt!);
   expect(planner.reserveNext(["example"], new Date(due.getTime() - 1))).toBeNull();
   for (let interval = 0; interval < 21; interval++) {
