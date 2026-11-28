@@ -2,7 +2,8 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { ProjectOverview } from "@agent-hub/contracts";
 import type { openDatabase } from "../../db/connection.js";
-import { goals, projects, runs, tasks } from "../../db/schema.js";
+import { goals, projects, tasks } from "../../db/schema.js";
+import { projectsAwaitingTermination } from "../execution/execution-slot.js";
 
 const pageSize = 24;
 const latest = alias(tasks, "latest");
@@ -27,7 +28,7 @@ export function readProjectOverview(
     .select({
       project: projects,
       activeGoals: sql<number>`(select count(*) from ${goals} where ${goals.projectId} = ${projects.id} and ${goals.status} = 'active')`,
-      terminationPending: sql<number>`exists(select 1 from ${runs} join ${tasks} on ${tasks.id} = ${runs.taskId} where ${tasks.projectId} = ${projects.id} and ${runs.status} in ('interrupted', 'blocked', 'waiting_capacity') and ${runs.terminationConfirmedAt} is null)`,
+      terminationPending: sql<number>`${projects.id} in (${projectsAwaitingTermination})`,
       nextCheckAt: sql<
         number | null
       >`(select min(${goals.nextCheckAt}) from ${goals} where ${goals.projectId} = ${projects.id} and ${goals.status} = 'active')`,

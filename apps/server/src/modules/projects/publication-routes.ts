@@ -11,7 +11,8 @@ import {
   type PublicProjects,
 } from "@agent-hub/contracts";
 import type { openDatabase } from "../../db/connection.js";
-import { projects, projectPublications, tasks, runs } from "../../db/schema.js";
+import { projects, projectPublications, tasks } from "../../db/schema.js";
+import { projectsAwaitingTermination } from "../execution/execution-slot.js";
 
 export const publicationRoutes: FastifyPluginAsync<{
   db: ReturnType<typeof openDatabase>["db"];
@@ -46,7 +47,7 @@ export const publicationRoutes: FastifyPluginAsync<{
             id: projectPublications.projectId,
             name: projectPublications.name,
             state: sql<"attention" | "running" | "idle">`case
-          when exists (select 1 from ${runs} join ${tasks} on ${tasks.id} = ${runs.taskId} where ${tasks.projectId} = ${projectPublications.projectId} and ${runs.status} in ('interrupted', 'blocked', 'waiting_capacity') and ${runs.terminationConfirmedAt} is null) then 'attention'
+          when ${projectPublications.projectId} in (${projectsAwaitingTermination}) then 'attention'
           when exists (select 1 from ${tasks} where ${tasks.projectId} = ${projectPublications.projectId} and ${tasks.status} = 'running') then 'running'
           else 'idle' end`,
           })
