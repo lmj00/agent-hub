@@ -337,3 +337,46 @@ test("config requires a private file and rejects ambiguous, credential-bearing o
   writeFileSync(path, '{"bearerToken":"private-invalid-json');
   expect(() => loadServiceConfig(path)).toThrow("valid JSON");
 });
+
+test("reservation evidence is bounded, redacted, and unique within a snapshot", async () => {
+  const now = new Date().toISOString();
+  const event = {
+    label: "5m",
+    state: "on_time",
+    scheduledAt: now,
+    observedAt: now,
+    earlyPriceAt: null,
+    evidence: token,
+  };
+  const check = async (events: unknown[], count = 1) =>
+    observeService(
+      target,
+      new AbortController().signal,
+      async () =>
+        new Response(
+          JSON.stringify({
+            ...snapshot(),
+            scheduleReview: {
+              since: now,
+              truncated: false,
+              counts: { on_time: count, late: 0, missed: 0, superseded: 0, pending: 0, unknown: 0 },
+              events,
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    );
+  const accepted = await check([event]);
+  expect(accepted.snapshot?.scheduleReview?.events).toHaveLength(1);
+  expect(JSON.stringify(accepted)).not.toContain(token);
+  for (const records of [
+    [event, event],
+    [{ ...event, observedAt: null }],
+    [{ ...event, evidence: "x".repeat(201) }],
+  ]) {
+    expect(await check(records, records.length)).toMatchObject({
+      success: false,
+      errorCode: "invalid_payload",
+    });
+  }
+});

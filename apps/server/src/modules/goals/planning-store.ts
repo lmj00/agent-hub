@@ -128,21 +128,25 @@ export function readPlanningContext(
       .where(and(eq(tasks.goalId, goal.id), ne(tasks.id, taskId)))
       .get()!.total,
     services: readServiceViews(db, goal.projectId, observer, now, true).map((service) => {
-      const clean = (value: typeof service.latest) =>
-        value
+      const clean = (value: typeof service.latest) => {
+        // Detailed reservation history belongs to the owner view. Keep planner inputs bounded.
+        const snapshot = value?.snapshot ? { ...value.snapshot } : null;
+        if (snapshot) delete snapshot.scheduleReview;
+        return value
           ? {
               ...value,
-              snapshot: value.snapshot
+              snapshot: snapshot
                 ? {
-                    ...value.snapshot,
-                    summary: redactOutput(value.snapshot.summary),
-                    ...(value.snapshot.details !== undefined
-                      ? { details: redactOutput(value.snapshot.details) }
+                    ...snapshot,
+                    summary: redactOutput(snapshot.summary),
+                    ...(snapshot.details !== undefined
+                      ? { details: redactOutput(snapshot.details) }
                       : {}),
                   }
                 : null,
             }
           : null;
+      };
       return {
         key: service.key,
         name: redactOutput(service.name),

@@ -87,6 +87,35 @@ export async function observeService(
         target.bearerToken ? withoutUrl.replaceAll(target.bearerToken, "[REDACTED]") : withoutUrl,
       ).slice(0, max);
     };
+    if (snapshot.scheduleReview) {
+      const review = snapshot.scheduleReview;
+      const total = Object.values(review.counts).reduce((a, b) => a + b, 0);
+      const keys = new Set<string>();
+      const visible = { ...review.counts };
+      if (
+        Date.parse(review.since) > Date.parse(snapshot.observedAt) ||
+        total > 4096 ||
+        (total > 0 && !review.events.length)
+      )
+        throw new ObservationError("invalid_payload");
+      for (const event of review.events) {
+        event.label = clean(event.label, 60);
+        event.evidence = clean(event.evidence, 200);
+        const due = Date.parse(event.scheduledAt);
+        const actual = event.observedAt === null ? null : Date.parse(event.observedAt);
+        const early = event.earlyPriceAt === null ? null : Date.parse(event.earlyPriceAt);
+        const key = JSON.stringify([event.label, due]);
+        if (
+          keys.has(key) ||
+          --visible[event.state] < 0 ||
+          (actual !== null && (actual < due || actual > Date.parse(snapshot.observedAt))) ||
+          (early !== null && (early >= due || early > Date.parse(snapshot.observedAt))) ||
+          (["on_time", "late", "missed"].includes(event.state) && actual === null)
+        )
+          throw new ObservationError("invalid_payload");
+        keys.add(key);
+      }
+    }
     return {
       receivedAt,
       success: true,

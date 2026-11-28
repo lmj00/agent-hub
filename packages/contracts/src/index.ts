@@ -124,6 +124,7 @@ export {
 export {
   serviceSnapshotSchema,
   type ServiceSnapshot,
+  type ScheduleReview,
   serviceObservationSchema,
   type ServiceObservation,
   serviceStates,

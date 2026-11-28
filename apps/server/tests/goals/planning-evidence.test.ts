@@ -637,3 +637,32 @@ test("the HTTP observer and running app pass real collected evidence to a planni
   await expect.poll(() => stored().status).toBe("succeeded");
   expect(methods.every((method) => method === "GET")).toBe(true);
 });
+
+test("recollecting owner-only reservation evidence keeps the planning fingerprint and input stable", () => {
+  const observation = good();
+  services.save(target, observation);
+  const before = context().stateFingerprint;
+  observation.snapshot!.scheduleReview = {
+    since: observation.snapshot!.observedAt,
+    truncated: false,
+    counts: { on_time: 1, late: 0, missed: 0, superseded: 0, pending: 0, unknown: 0 },
+    events: [
+      {
+        state: "on_time",
+        label: "test",
+        scheduledAt: observation.snapshot!.observedAt,
+        observedAt: observation.snapshot!.observedAt,
+        earlyPriceAt: null,
+        evidence: "owner-only event",
+      },
+    ],
+  };
+  services.save(target, observation);
+  services.save(target, observation);
+  expect(
+    services.list(projectId, observer)[0]?.latest?.snapshot?.scheduleReview?.counts.on_time,
+  ).toBe(1);
+  const after = context();
+  expect(after.stateFingerprint).toBe(before);
+  expect(JSON.stringify(after.services)).not.toMatch(/scheduleReview|owner-only event/);
+});
